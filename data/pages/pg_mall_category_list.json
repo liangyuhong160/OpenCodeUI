@@ -1,174 +1,195 @@
 {
-  "page_info": {
-    "page_id": "pg_mall_category_list",
-    "page_name": "商城分类列表页",
-    "route_path": "/pages/mall/category-list"
+  "schemaVersion": "1.0.0",
+  "documentType": "opencode-prd-v1",
+  "meta": {
+    "id": "doc_mall_category_list_v1",
+    "title": "商城分类列表页需求协议 V1",
+    "status": "draft",
+    "language": "zh-CN"
   },
-  "function_description": [
-    "左侧展示商品分类导航菜单，右侧展示选中分类下的商品列表",
-    "商品板块显示商品图片、名称、价格、会员价和购买按钮",
-    "实现分类与商品列表的联动效果",
-    "支持商品列表滚动加载更多"
-  ],
-  "global_logic": [
-    {
-      "logic_id": "gl_load_categories",
-      "rule_name": "加载分类数据",
-      "trigger_timing": "onLoad",
-      "description": "页面加载时请求商品分类数据并渲染左侧分类菜单"
-    },
-    {
-      "logic_id": "gl_load_products",
-      "rule_name": "加载商品数据",
-      "trigger_timing": "onLoad",
-      "description": "默认加载第一个分类下的商品列表"
-    },
-    {
-      "logic_id": "gl_category_select",
-      "rule_name": "分类选择联动",
-      "trigger_timing": "onCategoryClick",
-      "description": "点击左侧分类时，右侧商品列表切换为对应分类的商品"
-    }
-  ],
-  "layout_schema": {
-    "layout_type": "HorizontalSplitLayout",
-    "regions": {
-      "left_menu": {
-        "region_id": "reg_left_menu",
-        "element_type": "MenuList",
-        "width_ratio": 30,
-        "height_ratio": 100,
-        "props": {
-          "item_height": 50
-        }
-      },
-      "right_content": {
-        "region_id": "reg_right_content",
-        "element_type": "GridList",
-        "width_ratio": 70,
-        "height_ratio": 100,
-        "props": {
-          "grid_columns": 2,
-          "item_spacing": 10
-        }
+  "project": {
+    "id": "project_mall_category",
+    "name": "商城分类页",
+    "summary": "用于展示左侧分类与右侧商品列表",
+    "platforms": [
+      "web"
+    ],
+    "targetUsers": [
+      {
+        "id": "buyer",
+        "name": "消费者"
       }
-    }
+    ],
+    "successMetrics": [
+      "提升商品浏览效率",
+      "提升点击转化率"
+    ]
   },
-  "elements": [
-    {
-      "element_id": "el_category_menu",
-      "element_type": "MenuList",
-      "parent_id": "root",
-      "display_props": {
-        "backgroundColor": "#f5f5f5",
-        "width": "30%"
+  "globalContext": {
+    "background": "用户进入商城后，需要快速按分类浏览商品。",
+    "description": "页面由顶部搜索区、左侧分类区、右侧商品列表区组成。",
+    "terminology": [
+      {
+        "term": "分类",
+        "definition": "用于组织商品的一组分组信息"
       },
-      "element_name": "左侧分类菜单",
-      "functional_logic": "点击分类项切换右侧商品列表内容",
-      "data_mapping": "categoryList[].{id: categoryId, name: categoryName}",
-      "api_reference": "/api/categories/list"
-    },
+      {
+        "term": "商品卡片",
+        "definition": "展示单个商品基础信息的视觉单元"
+      }
+    ],
+    "assumptions": [
+      "分类数据和商品数据都可正常获取"
+    ],
+    "globalConstraints": [
+      "左侧分类切换后右侧商品列表需要联动刷新"
+    ],
+    "outOfScope": [
+      "购物车结算"
+    ]
+  },
+  "sharedAssets": {
+    "fieldDefinitions": [
+      {
+        "id": "fld_keyword",
+        "name": "搜索关键词",
+        "dataType": "string",
+        "component": "input",
+        "description": "用于搜索商品",
+        "required": false,
+        "placeholder": "请输入商品关键词",
+        "defaultValue": null,
+        "format": "plain-text",
+        "example": "零食",
+        "validation": [],
+        "options": []
+      }
+    ],
+    "optionSets": []
+  },
+  "pages": [
     {
-      "element_id": "el_product_grid",
-      "element_type": "GridList",
-      "parent_id": "root",
-      "display_props": {
-        "width": "70%",
-        "padding": 10
+      "id": "page_mall_category_list",
+      "name": "商城分类列表页",
+      "type": "list",
+      "route": "/mall/category-list",
+      "description": "展示商品分类与商品列表。",
+      "actors": [
+        "buyer"
+      ],
+      "entryConditions": [
+        "用户已进入商城"
+      ],
+      "layout": {
+        "template": "twoColumn",
+        "pageWidth": "desktop",
+        "sectionOrder": [
+          "section_top_search",
+          "section_category_nav",
+          "section_goods_list"
+        ],
+        "responsive": {
+          "desktopColumns": 2,
+          "mobileColumns": 1
+        }
       },
-      "element_name": "商品网格列表",
-      "functional_logic": "展示当前选中分类下的商品列表",
-      "data_mapping": "productList[].{image: imageUrl, name: productName, price: originalPrice, member_price: memberPrice, id: productId}",
-      "api_reference": "/api/products/list"
-    },
-    {
-      "element_id": "el_product_card",
-      "element_type": "Card",
-      "parent_id": "el_product_grid",
-      "display_props": {
-        "borderRadius": 8,
-        "shadow": true,
-        "marginBottom": 10
-      },
-      "element_name": "商品卡片",
-      "functional_logic": "包含商品完整信息展示区域",
-      "data_mapping": "{id: productId, name: productName}"
-    },
-    {
-      "element_id": "el_product_image",
-      "element_type": "Image",
-      "parent_id": "el_product_card",
-      "display_props": {
-        "width": "100%",
-        "height": 150,
-        "objectFit": "cover",
-        "borderRadius": 8
-      },
-      "element_name": "商品图片",
-      "functional_logic": "点击跳转到商品详情页",
-      "data_mapping": "imageUrl",
-      "api_reference": null
-    },
-    {
-      "element_id": "el_product_name",
-      "element_type": "Text",
-      "parent_id": "el_product_card",
-      "display_props": {
-        "fontSize": 14,
-        "fontWeight": "bold",
-        "marginTop": 8,
-        "textAlign": "left",
-        "numberOfLines": 2
-      },
-      "element_name": "商品名称",
-      "functional_logic": "显示商品标题",
-      "data_mapping": "productName",
-      "api_reference": null
-    },
-    {
-      "element_id": "el_product_price",
-      "element_type": "PriceText",
-      "parent_id": "el_product_card",
-      "display_props": {
-        "fontSize": 16,
-        "color": "#ff0000",
-        "fontWeight": "bold",
-        "marginTop": 5
-      },
-      "element_name": "商品价格",
-      "functional_logic": "显示商品原价",
-      "data_mapping": "originalPrice",
-      "api_reference": null
-    },
-    {
-      "element_id": "el_member_price",
-      "element_type": "PriceText",
-      "parent_id": "el_product_card",
-      "display_props": {
-        "fontSize": 14,
-        "color": "#ff6600",
-        "marginTop": 3
-      },
-      "element_name": "会员价格",
-      "functional_logic": "显示会员专享价格",
-      "data_mapping": "memberPrice",
-      "api_reference": null
-    },
-    {
-      "element_id": "el_buy_button",
-      "element_type": "Button",
-      "parent_id": "el_product_card",
-      "display_props": {
-        "backgroundColor": "#ff6600",
-        "color": "#ffffff",
-        "borderRadius": 20,
-        "marginTop": 8,
-        "marginBottom": 8
-      },
-      "element_name": "购买按钮",
-      "functional_logic": "点击添加商品到购物车或直接购买",
-      "data_mapping": "'立即购买'",
-      "api_reference": null
+      "sections": [
+        {
+          "id": "section_top_search",
+          "name": "顶部搜索区",
+          "type": "formSection",
+          "description": "提供商品关键词搜索入口。",
+          "layout": {
+            "container": "card",
+            "columns": 1,
+            "colGap": 16,
+            "rowGap": 16
+          },
+          "fields": [
+            {
+              "id": "page_mall_category_list.section_top_search.keyword",
+              "fieldRef": "fld_keyword",
+              "label": "搜索关键词",
+              "description": "输入商品搜索关键词。",
+              "required": false,
+              "visible": true,
+              "editable": true,
+              "colSpan": 1,
+              "defaultValue": null,
+              "helpText": "请输入商品名称或关键词",
+              "constraints": [],
+              "example": "零食"
+            }
+          ],
+          "constraints": []
+        },
+        {
+          "id": "section_category_nav",
+          "name": "左侧分类区",
+          "type": "listSection",
+          "description": "展示可切换的商品分类。",
+          "layout": {
+            "container": "card",
+            "columns": 1,
+            "colGap": 16,
+            "rowGap": 16
+          },
+          "fields": [],
+          "constraints": [
+            "点击分类时需要高亮当前选中项"
+          ]
+        },
+        {
+          "id": "section_goods_list",
+          "name": "右侧商品列表区",
+          "type": "cardSection",
+          "description": "展示当前分类下的商品卡片列表。",
+          "layout": {
+            "container": "card",
+            "columns": 2,
+            "colGap": 16,
+            "rowGap": 16
+          },
+          "fields": [],
+          "constraints": [
+            "空状态需要展示无商品提示"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "action_search",
+          "name": "搜索",
+          "type": "custom",
+          "description": "根据关键词刷新商品列表",
+          "constraints": []
+        }
+      ],
+      "states": [
+        {
+          "id": "state_default",
+          "name": "默认态",
+          "description": "页面初始展示状态"
+        },
+        {
+          "id": "state_empty",
+          "name": "空状态",
+          "description": "当前分类下无商品时展示"
+        }
+      ],
+      "rules": [
+        {
+          "id": "rule_category_sync",
+          "name": "分类联动刷新",
+          "scope": "page",
+          "when": "点击左侧分类时",
+          "then": "刷新右侧商品列表",
+          "description": "保证分类与商品列表联动",
+          "priority": "high"
+        }
+      ]
     }
-  ]
+  ],
+  "flows": [],
+  "extensions": {}
 }

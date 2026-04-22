@@ -1,705 +1,1508 @@
 import { memo, useState } from 'react'
-import { Plus, Trash2, ChevronDown, ChevronRight, HelpCircle, GripVertical } from 'lucide-react'
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import type { Requirement } from '../../contexts/requirement'
+import {
+  createRequirementId,
+  resolveComponentFromSemanticRole,
+  updateRequirementDocument,
+  type RequirementActionType,
+  type RequirementFieldComponent,
+  type RequirementPageAction,
+  type RequirementPageFieldInstance,
+  type RequirementPageRule,
+  type RequirementPageSection,
+  type RequirementPageState,
+  type RequirementPageType,
+  type RequirementSectionType,
+  type RequirementFieldSemanticRole,
+  type RequirementTerminologyItem,
+  type RequirementTargetUser,
+  type RequirementValidationRule,
+} from './protocol'
 
 interface VisualEditorProps {
   requirement: Requirement
-  onUpdate: (updates: Partial<Requirement>) => void
-  onAddElement: (element: Requirement['elements'][0]) => void
-  onUpdateElement: (elementId: string, updates: Partial<Requirement['elements'][0]>) => void
-  onRemoveElement: (elementId: string) => void
+  onChange: (requirement: Requirement) => void
 }
 
-// 组件类型中文映射
-const ELEMENT_TYPE_LABELS: Record<string, string> = {
-  Carousel: '轮播图',
-  Grid: '网格',
-  MenuList: '菜单列表',
-  GridList: '网格列表',
-  Card: '卡片',
-  Image: '图片',
-  Text: '文本',
-  PriceText: '价格文本',
-  Button: '按钮',
-  Loading: '加载中',
-  Empty: '空状态',
-  SearchBar: '搜索栏',
-  TabBar: '标签栏',
-  NavBar: '导航栏',
-  SideBarLayout: '侧边栏布局',
+const PAGE_TYPES: RequirementPageType[] = ['form', 'list', 'detail', 'dashboard', 'custom']
+const SECTION_TYPES: RequirementSectionType[] = ['formSection', 'listSection', 'tableSection', 'cardSection', 'customSection']
+const ACTION_TYPES: RequirementActionType[] = ['submit', 'cancel', 'save', 'delete', 'custom']
+const PLATFORM_OPTIONS = ['web', 'h5', '小程序', 'app'] as const
+const SEMANTIC_ROLE_LABELS: Record<RequirementFieldSemanticRole, string> = {
+  genericInput: '通用输入',
+  longText: '长文本',
+  enumChoice: '枚举选项',
+  singleChoice: '单选项',
+  multiChoice: '多选项',
+  booleanState: '布尔开关',
+  dateValue: '日期',
+  dateRangeValue: '日期范围',
+  numericValue: '数值',
+  displayText: '展示文本',
+  visualMedia: '视觉媒体',
+  moneyValue: '金额价格',
+  actionTrigger: '操作动作',
+}
+const COMPONENT_LABELS: Record<RequirementFieldComponent, string> = {
+  input: 'input',
+  textarea: 'textarea',
+  select: 'select',
+  radio: 'radio',
+  checkbox: 'checkbox',
+  switch: 'switch',
+  date: 'date',
+  daterange: 'daterange',
+  number: 'number',
+  text: 'text',
+  image: 'image',
+  price: 'price',
+  button: 'button',
+  custom: 'custom',
 }
 
-// 显示条件预设（大白话）
-const DISPLAY_CONDITION_PRESETS = [
-  { value: '', label: '始终显示' },
-  { value: 'login_required', label: '用户已登录时显示' },
-  { value: 'vip_only', label: '仅VIP用户可见' },
-  { value: 'not_login', label: '未登录时显示' },
-  { value: 'has_data', label: '有数据时显示' },
-  { value: 'no_data', label: '无数据时显示' },
-  { value: 'stock_available', label: '有库存时显示' },
-  { value: 'custom', label: '自定义条件...' },
-]
+const NAV_ITEMS = [
+  { key: 'project', label: '项目信息' },
+  { key: 'global', label: '全局说明' },
+  { key: 'fields', label: '共享字段' },
+  { key: 'pages', label: '页面结构' },
+  { key: 'flows', label: '页面流程' },
+] as const
 
-// 布局区域预设
-const DEFAULT_REGIONS = ['top_region', 'middle_region', 'bottom_region']
-const REGION_LABELS: Record<string, string> = {
-  top_region: '顶部区域',
-  middle_region: '中部区域',
-  bottom_region: '底部区域',
-}
-
-// 字段配置定义
-const FIELD_CONFIG = {
-  page_info: {
-    label: '页面信息',
-    icon: '\ud83d\udcc4',
-    fields: [
-      { key: 'page_id', label: '页面 ID', type: 'text', placeholder: 'pg_xxx', help: '唯一标识，系统自动生成' },
-      { key: 'page_name', label: '页面名称', type: 'text', placeholder: '商品列表页', help: '页面的中文名称' },
-      { key: 'route_path', label: '路由路径', type: 'text', placeholder: '/pages/goods/list', help: '页面的路由地址' },
-    ]
-  },
-  function_description: {
-    label: '功能描述',
-    icon: '\ud83d\udcdd',
-    type: 'array',
-    help: '描述页面的主要功能，每行一个功能点'
-  },
-  global_logic: {
-    label: '全局逻辑',
-    icon: '\u2699\ufe0f',
-    type: 'array',
-    help: '页面级别的全局规则，如加载时机、权限控制等',
-    fields: [
-      { key: 'logic_id', label: '规则 ID', type: 'text', hidden: true },
-      { key: 'rule_name', label: '规则名称', type: 'text', placeholder: '登录校验' },
-      { key: 'trigger_timing', label: '什么时候触发', type: 'select', options: [
-        { value: 'onLoad', label: '页面加载时' },
-        { value: 'onShow', label: '页面显示时' },
-        { value: 'onHide', label: '页面隐藏时' },
-        { value: 'onUnload', label: '页面卸载时' },
-        { value: 'onPullDownRefresh', label: '下拉刷新时' },
-        { value: 'onReachBottom', label: '滚动到底部时' },
-      ]},
-      { key: 'description', label: '规则说明', type: 'textarea', placeholder: '用大白话描述这个规则，比如：用户打开页面时检查是否登录' },
-      { key: 'api_reference', label: '接口地址', type: 'text', placeholder: '比如：GET /api/v1/user/info（选填）' },
-    ]
-  },
-  layout_schema: {
-    label: '布局结构',
-    icon: '\ud83d\udcd0',
-    fields: [
-      { key: 'layout_type', label: '布局方式', type: 'select', options: [
-        { value: 'VerticalFlowLayout', label: '垂直流式布局（从上到下）' },
-        { value: 'SideBarLayout', label: '侧边栏布局' },
-        { value: 'GridLayout', label: '网格布局' },
-        { value: 'TabLayout', label: '标签页布局' },
-      ]},
-    ]
-  },
-  elements: {
-    label: '页面元素',
-    icon: '\ud83e\udde9',
-    type: 'array',
-    help: '页面上的所有组件元素',
-    fields: [
-      { key: 'element_id', label: '元素 ID', type: 'text', hidden: true },
-      { key: 'element_type', label: '组件类型', type: 'select', options: [
-        { value: 'Text', label: '文本' },
-        { value: 'Image', label: '图片' },
-        { value: 'Button', label: '按钮' },
-        { value: 'Card', label: '卡片' },
-        { value: 'Carousel', label: '轮播图' },
-        { value: 'Grid', label: '网格' },
-        { value: 'MenuList', label: '菜单列表' },
-        { value: 'GridList', label: '网格列表' },
-        { value: 'PriceText', label: '价格文本' },
-        { value: 'Loading', label: '加载中' },
-        { value: 'Empty', label: '空状态' },
-        { value: 'SearchBar', label: '搜索栏' },
-        { value: 'TabBar', label: '标签栏' },
-        { value: 'NavBar', label: '导航栏' },
-        { value: 'SideBarLayout', label: '侧边栏布局' },
-      ]},
-      { key: 'element_name', label: '元素名称', type: 'text', placeholder: '商品卡片' },
-      { key: 'parent_id', label: '放在哪个元素里面', type: 'parent_select' },
-      { key: 'behavior_rules', label: '行为规则', type: 'textarea', placeholder: '用大白话描述，包括：\n- 交互逻辑（点击跳转、滑动刷新等）\n- 展示限制（最多两行、超出省略等）\n- 条件渲染（VIP才显示、库存为0时置灰等）\n- 其他特殊说明' },
-      { key: 'data_mapping', label: '数据来源', type: 'text', placeholder: '比如：商品图片、商品名称' },
-      { key: 'api_reference', label: '接口地址', type: 'text', placeholder: '比如：GET /api/goods/list（选填）' },
-      { key: 'display_condition', label: '什么时候显示', type: 'display_condition' },
-      { key: 'display_props', label: '显示属性', type: 'display_props' },
-    ]
-  }
-}
-
-// 输入组件
-function FieldInput({ field, value, onChange, elements }: { 
-  field: any
-  value: any
-  onChange: (value: any) => void
-  elements?: Requirement['elements']
+function SectionShell({
+  title,
+  children,
+  defaultOpen = true,
+}: {
+  title: string
+  children: React.ReactNode
+  defaultOpen?: boolean
 }) {
-  const baseClass = "w-full px-3 py-2 bg-bg-300 border border-border-200 rounded text-sm text-text-100 focus:outline-none focus:ring-2 focus:ring-accent-main-100/50 focus:border-accent-main-100 transition-colors"
+  const [open, setOpen] = useState(defaultOpen)
 
-  // 父元素选择器
-  if (field.type === 'parent_select') {
-    const options = [
-      { value: 'root', label: '根目录（最外层）' },
-      ...(elements || []).map(el => ({
-        value: el.element_id,
-        label: el.element_name || '未命名'
-      }))
-    ]
-    return (
-      <select
-        value={value || 'root'}
-        onChange={(e) => onChange(e.target.value)}
-        className={baseClass}
+  return (
+    <div className="overflow-hidden rounded-xl border border-border-200 bg-bg-300/40">
+      <button
+        className="flex w-full items-center justify-between bg-bg-300 px-4 py-3 text-left"
+        onClick={() => setOpen((prev) => !prev)}
       >
-        {options.map(opt => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
-    )
-  }
-
-  // 显示条件选择器
-  if (field.type === 'display_condition') {
-    return (
-      <DisplayConditionEditor
-        value={value || ''}
-        onChange={onChange}
-      />
-    )
-  }
-
-  // 显示属性编辑器
-  if (field.type === 'display_props') {
-    return (
-      <DisplayPropsEditor
-        value={value || {}}
-        onChange={onChange}
-      />
-    )
-  }
-
-  // 带中文标签的选择器
-  if (field.type === 'select' && field.options && typeof field.options[0] === 'object') {
-    return (
-      <select
-        value={value || ''}
-        onChange={(e) => onChange(e.target.value)}
-        className={baseClass}
-      >
-        <option value="">请选择</option>
-        {field.options.map((opt: any) => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
-        ))}
-      </select>
-    )
-  }
-
-  switch (field.type) {
-    case 'select':
-      return (
-        <select
-          value={value || ''}
-          onChange={(e) => onChange(e.target.value)}
-          className={baseClass}
-        >
-          <option value="">请选择</option>
-          {field.options?.map((opt: string) => (
-            <option key={opt} value={opt}>{ELEMENT_TYPE_LABELS[opt] || opt}</option>
-          ))}
-        </select>
-      )
-    case 'textarea':
-      return (
-        <textarea
-          value={value || ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          rows={4}
-          className={baseClass + ' resize-none'}
-        />
-      )
-    default:
-      return (
-        <input
-          type="text"
-          value={value || ''}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          className={baseClass}
-        />
-      )
-  }
+        <span className="text-sm font-medium text-text-100">{title}</span>
+        {open ? <ChevronDown className="h-4 w-4 text-text-300" /> : <ChevronRight className="h-4 w-4 text-text-300" />}
+      </button>
+      {open ? <div className="space-y-4 p-4">{children}</div> : null}
+    </div>
+  )
 }
 
-// 显示条件编辑器（大白话）
-function DisplayConditionEditor({ value, onChange }: {
-  value: string
+function FieldLabel({ children }: { children: React.ReactNode }) {
+  return <label className="mb-1.5 block text-xs font-medium text-text-200">{children}</label>
+}
+
+function TextInput({
+  value,
+  onChange,
+  placeholder,
+  type = 'text',
+}: {
+  value?: string
   onChange: (value: string) => void
+  placeholder?: string
+  type?: string
 }) {
-  const [preset, setPreset] = useState(() => {
-    const found = DISPLAY_CONDITION_PRESETS.find(p => value === p.value)
-    return found ? found.value : (value ? 'custom' : '')
-  })
-  const [customText, setCustomText] = useState(() => {
-    const isPreset = DISPLAY_CONDITION_PRESETS.some(p => value === p.value)
-    return isPreset ? '' : value
-  })
-
-  const handlePresetChange = (newPreset: string) => {
-    setPreset(newPreset)
-    if (newPreset === 'custom') {
-      onChange(customText || '')
-    } else {
-      onChange(newPreset)
-    }
-  }
-
-  const handleCustomChange = (text: string) => {
-    setCustomText(text)
-    if (preset === 'custom') {
-      onChange(text)
-    }
-  }
-
   return (
-    <div className="space-y-2">
-      <select
-        value={preset}
-        onChange={(e) => handlePresetChange(e.target.value)}
-        className="w-full px-3 py-2 bg-bg-300 border border-border-200 rounded text-sm text-text-100 focus:outline-none focus:ring-2 focus:ring-accent-main-100/50"
-      >
-        {DISPLAY_CONDITION_PRESETS.map(p => (
-          <option key={p.value} value={p.value}>{p.label}</option>
-        ))}
-      </select>
-      {preset === 'custom' && (
-        <input
-          type="text"
-          value={customText}
-          onChange={(e) => handleCustomChange(e.target.value)}
-          placeholder="用大白话描述，比如：用户是VIP且购物车有商品时"
-          className="w-full px-3 py-2 bg-bg-300 border border-border-200 rounded text-sm text-text-100 focus:outline-none focus:ring-2 focus:ring-accent-main-100/50"
-        />
-      )}
-      {preset && preset !== 'custom' && (
-        <p className="text-xs text-text-400">
-          系统会自动转换为代码逻辑，您只需选择条件即可
-        </p>
-      )}
-    </div>
+    <input
+      type={type}
+      value={value || ''}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      className="w-full rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100 focus:border-accent-main-100 focus:outline-none"
+    />
   )
 }
 
-// 显示属性编辑器
-function DisplayPropsEditor({ value, onChange }: {
-  value: Record<string, unknown>
-  onChange: (value: Record<string, unknown>) => void
+function TextArea({
+  value,
+  onChange,
+  placeholder,
+  rows = 3,
+}: {
+  value?: string
+  onChange: (value: string) => void
+  placeholder?: string
+  rows?: number
 }) {
-  const [entries, setEntries] = useState<Array<{ key: string; value: string }>>(() => {
-    return Object.entries(value || {}).map(([k, v]) => ({ key: k, value: String(v) }))
-  })
-
-  const updateEntries = () => {
-    const obj: Record<string, unknown> = {}
-    entries.forEach(e => {
-      if (e.key.trim()) {
-        // 尝试转换数字和布尔值
-        const num = Number(e.value)
-        if (e.value === 'true') obj[e.key] = true
-        else if (e.value === 'false') obj[e.key] = false
-        else if (!isNaN(num) && e.value !== '') obj[e.key] = num
-        else obj[e.key] = e.value
-      }
-    })
-    onChange(obj)
-  }
-
-  const addEntry = () => {
-    const newEntries = [...entries, { key: '', value: '' }]
-    setEntries(newEntries)
-    // Also update parent
-    const obj: Record<string, unknown> = {}
-    newEntries.forEach(e => { if (e.key.trim()) obj[e.key] = e.value })
-    onChange(obj)
-  }
-
-  const removeEntry = (index: number) => {
-    const newEntries = entries.filter((_, i) => i !== index)
-    setEntries(newEntries)
-    const obj: Record<string, unknown> = {}
-    newEntries.forEach(e => { if (e.key.trim()) obj[e.key] = e.value })
-    onChange(obj)
-  }
-
-  const updateEntry = (index: number, field: 'key' | 'value', val: string) => {
-    const newEntries = [...entries]
-    newEntries[index] = { ...newEntries[index], [field]: val }
-    setEntries(newEntries)
-    const obj: Record<string, unknown> = {}
-    newEntries.forEach(e => { if (e.key.trim()) obj[e.key] = e.value })
-    onChange(obj)
-  }
-
   return (
-    <div className="space-y-2">
-      <p className="text-xs text-text-400 mb-2">配置组件的显示属性，如最大数量、列数、自动播放等</p>
-      {entries.map((entry, index) => (
-        <div key={index} className="flex gap-2 items-center">
-          <input
-            type="text"
-            value={entry.key}
-            onChange={(e) => updateEntry(index, 'key', e.target.value)}
-            placeholder="属性名，如：columns"
-            className="flex-1 px-2 py-1.5 bg-bg-300 border border-border-200 rounded text-xs text-text-100 focus:outline-none focus:ring-1 focus:ring-accent-main-100/50"
-          />
-          <input
-            type="text"
-            value={entry.value}
-            onChange={(e) => updateEntry(index, 'value', e.target.value)}
-            placeholder="值，如：2 或 true"
-            className="flex-1 px-2 py-1.5 bg-bg-300 border border-border-200 rounded text-xs text-text-100 focus:outline-none focus:ring-1 focus:ring-accent-main-100/50"
-          />
-          <button
-            onClick={() => removeEntry(index)}
-            className="p-1 text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded transition-colors"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+    <textarea
+      rows={rows}
+      value={value || ''}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder={placeholder}
+      className="w-full resize-y rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100 focus:border-accent-main-100 focus:outline-none"
+    />
+  )
+}
+
+function SelectInput<T extends string>({
+  value,
+  onChange,
+  options,
+}: {
+  value?: T
+  onChange: (value: T) => void
+  options: readonly T[]
+}) {
+  return (
+    <select
+      value={value || options[0]}
+      onChange={(event) => onChange(event.target.value as T)}
+      className="w-full rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100 focus:border-accent-main-100 focus:outline-none"
+    >
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {option}
+        </option>
       ))}
-      <button
-        onClick={addEntry}
-        className="flex items-center gap-1 px-2 py-1 text-xs text-accent-main-100 hover:bg-accent-main-100/10 rounded transition-colors"
-      >
-        <Plus className="w-3.5 h-3.5" />
-        添加属性
-      </button>
-    </div>
+    </select>
   )
 }
 
-// 布局区域编辑器
-function LayoutRegionsEditor({ regions, onChange }: {
-  regions: Record<string, string[]>
-  onChange: (regions: Record<string, string[]>) => void
+function ToggleInput({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label: string
 }) {
-  const allRegionKeys = [...new Set([...DEFAULT_REGIONS, ...Object.keys(regions)])]
-  
-  const updateRegion = (regionKey: string, elements: string) => {
-    const newRegions = { ...regions }
-    newRegions[regionKey] = elements.split(',').map(s => s.trim()).filter(Boolean)
-    onChange(newRegions)
-  }
-
-  const addRegion = () => {
-    const key = 'region_' + Date.now()
-    onChange({ ...regions, [key]: [] })
-  }
-
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-text-300">配置每个布局区域包含哪些元素（填写元素 ID，多个用逗号分隔）</p>
-      {allRegionKeys.map(key => (
-        <div key={key} className="flex items-center gap-2">
-          <label className="text-xs font-medium text-text-200 w-24 shrink-0">
-            {REGION_LABELS[key] || key}
-          </label>
-          <input
-            type="text"
-            value={(regions[key] || []).join(', ')}
-            onChange={(e) => updateRegion(key, e.target.value)}
-            placeholder="元素 ID，多个用逗号分隔"
-            className="flex-1 px-3 py-2 bg-bg-300 border border-border-200 rounded text-sm text-text-100 focus:outline-none focus:ring-2 focus:ring-accent-main-100/50"
-          />
-        </div>
-      ))}
-      <button
-        onClick={addRegion}
-        className="flex items-center gap-1.5 px-3 py-2 text-sm text-accent-main-100 hover:bg-accent-main-100/10 rounded transition-colors"
-      >
-        <Plus className="w-4 h-4" />
-        添加自定义区域
-      </button>
-    </div>
+    <label className="flex items-center gap-2 rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>{label}</span>
+    </label>
   )
 }
 
-// 数组编辑器（功能描述）
-function ArrayEditor({ items, onChange, placeholder }: {
+function StringListEditor({
+  title,
+  items,
+  placeholder,
+  onChange,
+}: {
+  title: string
   items: string[]
-  onChange: (items: string[]) => void
   placeholder: string
+  onChange: (items: string[]) => void
 }) {
-  const addItem = () => {
-    onChange([...items, ''])
+  const updateItem = (index: number, value: string) => {
+    const next = [...items]
+    next[index] = value
+    onChange(next)
   }
 
   const removeItem = (index: number) => {
-    onChange(items.filter((_, i) => i !== index))
-  }
-
-  const updateItem = (index: number, value: string) => {
-    const newItems = [...items]
-    newItems[index] = value
-    onChange(newItems)
+    onChange(items.filter((_, itemIndex) => itemIndex !== index))
   }
 
   return (
     <div className="space-y-2">
+      <FieldLabel>{title}</FieldLabel>
       {items.map((item, index) => (
-        <div key={index} className="flex gap-2">
-          <input
-            type="text"
-            value={item}
-            onChange={(e) => updateItem(index, e.target.value)}
-            placeholder={placeholder}
-            className="flex-1 px-3 py-2 bg-bg-300 border border-border-200 rounded text-sm text-text-100 focus:outline-none focus:ring-2 focus:ring-accent-main-100/50"
-          />
+        <div key={`${title}-${index}`} className="flex items-center gap-2">
+          <TextInput value={item} onChange={(value) => updateItem(index, value)} placeholder={placeholder} />
           <button
             onClick={() => removeItem(index)}
-            className="p-2 text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded transition-colors"
+            className="rounded-lg p-2 text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
+            title="删除"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="h-4 w-4" />
           </button>
         </div>
       ))}
       <button
-        onClick={addItem}
-        className="flex items-center gap-1.5 px-3 py-2 text-sm text-accent-main-100 hover:bg-accent-main-100/10 rounded transition-colors"
+        onClick={() => onChange([...items, ''])}
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
       >
-        <Plus className="w-4 h-4" />
+        <Plus className="h-4 w-4" />
         添加
       </button>
     </div>
   )
 }
 
-// 对象数组编辑器（全局逻辑、页面元素）
-function ObjectArrayEditor({ items, fields, onChange, onAdd, onRemove, emptyLabel, elements }: {
-  items: any[]
-  fields: any[]
-  onChange: (index: number, key: string, value: any) => void
-  onAdd: () => void
-  onRemove: (index: number) => void
-  emptyLabel: string
-  elements?: Requirement['elements']
+function MultiSelectPills({
+  title,
+  options,
+  selected,
+  onChange,
+}: {
+  title: string
+  options: readonly string[]
+  selected: string[]
+  onChange: (items: string[]) => void
 }) {
-  const [expandedItems, setExpandedItems] = useState<Set<number>>(new Set([0]))
-
-  const toggleExpand = (index: number) => {
-    const newSet = new Set(expandedItems)
-    if (newSet.has(index)) {
-      newSet.delete(index)
-    } else {
-      newSet.add(index)
+  const toggle = (value: string) => {
+    if (selected.includes(value)) {
+      onChange(selected.filter((item) => item !== value))
+      return
     }
-    setExpandedItems(newSet)
+    onChange([...selected, value])
   }
 
   return (
-    <div className="space-y-3">
-      {items.length === 0 ? (
-        <div className="text-center py-8 text-text-300 text-sm">
-          暂无{emptyLabel}，点击下方按钮添加
-        </div>
-      ) : (
-        items.map((item, index) => (
-          <div key={item.element_id || item.logic_id || index} className="border border-border-200 rounded-lg overflow-hidden bg-bg-300/50">
-            <div
-              className="flex items-center justify-between px-4 py-3 bg-bg-300 cursor-pointer hover:bg-bg-400 transition-colors"
-              onClick={() => toggleExpand(index)}
+    <div className="space-y-2">
+      <FieldLabel>{title}</FieldLabel>
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const active = selected.includes(option)
+          return (
+            <button
+              key={option}
+              type="button"
+              onClick={() => toggle(option)}
+              className={`rounded-full border px-3 py-1.5 text-sm transition-colors ${
+                active
+                  ? 'border-accent-main-100 bg-accent-main-100/10 text-accent-main-100'
+                  : 'border-border-200 bg-bg-300 text-text-200 hover:bg-bg-400 hover:text-text-100'
+              }`}
             >
-              <div className="flex items-center gap-2">
-                {expandedItems.has(index) ? (
-                  <ChevronDown className="w-4 h-4 text-text-300" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-text-300" />
-                )}
-                <span className="text-sm font-medium text-text-100">
-                  {item.element_name || item.rule_name || emptyLabel + ' ' + (index + 1)}
-                </span>
-                {item.element_type && (
-                  <span className="text-xs px-2 py-0.5 bg-purple-600/20 text-purple-400 rounded">
-                    {ELEMENT_TYPE_LABELS[item.element_type] || item.element_type}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onRemove(index)
-                }}
-                className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-400/10 rounded transition-colors"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
+              {option}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
-            {expandedItems.has(index) && (
-              <div className="p-4 space-y-3">
-                {fields.map((field: any) => {
-                  if (field.hidden) return null
-                  return (
-                    <div key={field.key}>
-                      <label className="flex items-center gap-1.5 text-xs font-medium text-text-200 mb-1.5">
-                        {field.label}
-                        {field.help && (
-                          <span className="group relative">
-                            <HelpCircle className="w-3.5 h-3.5 text-text-400" />
-                            <span className="hidden group-hover:block absolute left-0 top-full mt-1 w-48 p-2 bg-bg-100 border border-border-200 rounded shadow-lg text-text-200 text-xs z-10">
-                              {field.help}
-                            </span>
-                          </span>
-                        )}
-                      </label>
-                      <FieldInput
-                        field={field}
-                        value={item[field.key]}
-                        onChange={(value) => onChange(index, field.key, value)}
-                        elements={elements}
-                      />
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+function TerminologyEditor({
+  items,
+  onChange,
+}: {
+  items: RequirementTerminologyItem[]
+  onChange: (items: RequirementTerminologyItem[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementTerminologyItem, value: string) => {
+    const next = [...items]
+    next[index] = { ...next[index], [key]: value }
+    onChange(next)
+  }
+
+  return (
+    <div className="space-y-2">
+      <FieldLabel>术语说明</FieldLabel>
+      {items.map((item, index) => (
+        <div key={`${item.term}-${index}`} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="mb-2 grid gap-2 md:grid-cols-2">
+            <TextInput value={item.term} onChange={(value) => updateItem(index, 'term', value)} placeholder="术语" />
+            <TextInput
+              value={item.definition}
+              onChange={(value) => updateItem(index, 'definition', value)}
+              placeholder="术语定义"
+            />
           </div>
-        ))
-      )}
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除术语
+          </button>
+        </div>
+      ))}
       <button
-        onClick={onAdd}
-        className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm text-accent-main-100 hover:bg-accent-main-100/10 border border-dashed border-border-200 rounded-lg transition-colors"
+        onClick={() => onChange([...items, { term: '', definition: '' }])}
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
       >
-        <Plus className="w-4 h-4" />
-        添加{emptyLabel}
+        <Plus className="h-4 w-4" />
+        添加术语
       </button>
     </div>
   )
 }
 
-// 主可视化编辑器
-export const VisualEditor = memo(function VisualEditor({
-  requirement,
-  onUpdate,
-  onAddElement,
-  onUpdateElement,
-  onRemoveElement
-}: VisualEditorProps) {
-  const [activeSection, setActiveSection] = useState<string>('page_info')
-
-  const updatePageInfo = (key: string, value: string) => {
-    onUpdate({
-      page_info: {
-        ...requirement.page_info,
-        [key]: value
-      }
-    })
+function TargetUsersEditor({
+  items,
+  onChange,
+}: {
+  items: RequirementTargetUser[]
+  onChange: (items: RequirementTargetUser[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementTargetUser, value: string) => {
+    const next = [...items]
+    next[index] = { ...next[index], [key]: value }
+    onChange(next)
   }
 
-  const updateFunctionDescription = (items: string[]) => {
-    onUpdate({ function_description: items })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>目标用户</FieldLabel>
+      {items.map((item, index) => (
+        <div key={item.id} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <TextInput value={item.name} onChange={(value) => updateItem(index, 'name', value)} placeholder="角色名称" />
+            <TextInput value={item.id} onChange={(value) => updateItem(index, 'id', value)} placeholder="角色 ID" />
+          </div>
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="mt-2 text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除角色
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() => onChange([...items, { id: createRequirementId('user'), name: '' }])}
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加角色
+      </button>
+    </div>
+  )
+}
+
+function ValidationRulesEditor({
+  items,
+  onChange,
+}: {
+  items: RequirementValidationRule[]
+  onChange: (items: RequirementValidationRule[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementValidationRule, value: string) => {
+    const next = [...items]
+    next[index] = {
+      ...next[index],
+      [key]: key === 'value' ? value : value,
+    }
+    onChange(next)
   }
 
-  const updateGlobalLogic = (index: number, key: string, value: any) => {
-    const newLogic = [...requirement.global_logic]
-    newLogic[index] = { ...newLogic[index], [key]: value }
-    onUpdate({ global_logic: newLogic })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>校验规则</FieldLabel>
+      {items.map((item, index) => (
+        <div key={`${item.type}-${index}`} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="grid gap-2 md:grid-cols-3">
+            <TextInput value={item.type} onChange={(value) => updateItem(index, 'type', value)} placeholder="规则类型" />
+            <TextInput value={String(item.value ?? '')} onChange={(value) => updateItem(index, 'value', value)} placeholder="规则值" />
+            <TextInput
+              value={item.message}
+              onChange={(value) => updateItem(index, 'message', value)}
+              placeholder="失败提示"
+            />
+          </div>
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="mt-2 text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除规则
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() => onChange([...items, { type: '', value: '', message: '' }])}
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加规则
+      </button>
+    </div>
+  )
+}
+
+function OptionItemsEditor({
+  items,
+  onChange,
+}: {
+  items: { label: string; value: string }[]
+  onChange: (items: { label: string; value: string }[]) => void
+}) {
+  const updateItem = (index: number, key: 'label' | 'value', value: string) => {
+    const next = [...items]
+    next[index] = { ...next[index], [key]: value }
+    onChange(next)
   }
 
-  const addGlobalLogic = () => {
-    onUpdate({
-      global_logic: [
-        ...requirement.global_logic,
-        { logic_id: 'gl_' + Date.now(), rule_name: '', trigger_timing: 'onLoad', description: '', api_reference: null }
-      ]
-    })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>选项</FieldLabel>
+      {items.map((item, index) => (
+        <div key={`${item.value}-${index}`} className="grid gap-2 rounded-lg border border-border-200 bg-bg-300 p-3 md:grid-cols-[1fr_1fr_auto]">
+          <TextInput value={item.label} onChange={(value) => updateItem(index, 'label', value)} placeholder="展示文案" />
+          <TextInput value={item.value} onChange={(value) => updateItem(index, 'value', value)} placeholder="稳定值" />
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="rounded-lg p-2 text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300"
+            title="删除选项"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() => onChange([...items, { label: '', value: '' }])}
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加选项
+      </button>
+    </div>
+  )
+}
+
+function SimpleActionsEditor({
+  title,
+  items,
+  onChange,
+}: {
+  title: string
+  items: RequirementPageAction[]
+  onChange: (items: RequirementPageAction[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementPageAction, value: string) => {
+    const next = [...items]
+    next[index] = {
+      ...next[index],
+      [key]: value,
+    }
+    onChange(next)
   }
 
-  const removeGlobalLogic = (index: number) => {
-    onUpdate({
-      global_logic: requirement.global_logic.filter((_, i) => i !== index)
-    })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>{title}</FieldLabel>
+      {items.map((item, index) => (
+        <div key={item.id} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <TextInput value={item.name} onChange={(value) => updateItem(index, 'name', value)} placeholder="动作名称" />
+            <SelectInput value={item.type} onChange={(value) => updateItem(index, 'type', value)} options={ACTION_TYPES} />
+          </div>
+          <div className="mt-2">
+            <TextArea value={item.description} onChange={(value) => updateItem(index, 'description', value)} placeholder="动作说明" />
+          </div>
+          <div className="mt-2">
+            <StringListEditor
+              title="动作约束"
+              items={item.constraints || []}
+              placeholder="例如：所有必填字段通过校验"
+              onChange={(constraints) => {
+                const next = [...items]
+                next[index] = { ...next[index], constraints }
+                onChange(next)
+              }}
+            />
+          </div>
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="mt-2 text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除动作
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() =>
+          onChange([
+            ...items,
+            {
+              id: createRequirementId('action'),
+              name: '',
+              type: 'custom',
+              description: '',
+              constraints: [],
+            },
+          ])
+        }
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加动作
+      </button>
+    </div>
+  )
+}
+
+function SimpleStatesEditor({
+  items,
+  onChange,
+}: {
+  items: RequirementPageState[]
+  onChange: (items: RequirementPageState[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementPageState, value: string) => {
+    const next = [...items]
+    next[index] = { ...next[index], [key]: value }
+    onChange(next)
   }
 
-  const updateLayoutSchema = (key: string, value: any) => {
-    onUpdate({
-      layout_schema: {
-        ...requirement.layout_schema,
-        [key]: value
-      }
-    })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>页面状态</FieldLabel>
+      {items.map((item, index) => (
+        <div key={item.id} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <TextInput value={item.name} onChange={(value) => updateItem(index, 'name', value)} placeholder="状态名称" />
+            <TextInput
+              value={item.description}
+              onChange={(value) => updateItem(index, 'description', value)}
+              placeholder="状态说明"
+            />
+          </div>
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="mt-2 text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除状态
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() =>
+          onChange([...items, { id: createRequirementId('state'), name: '', description: '' }])
+        }
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加状态
+      </button>
+    </div>
+  )
+}
+
+function SimpleRulesEditor({
+  items,
+  onChange,
+}: {
+  items: RequirementPageRule[]
+  onChange: (items: RequirementPageRule[]) => void
+}) {
+  const updateItem = (index: number, key: keyof RequirementPageRule, value: string) => {
+    const next = [...items]
+    next[index] = { ...next[index], [key]: value }
+    onChange(next)
   }
 
-  const updateRegions = (regions: Record<string, string[]>) => {
-    onUpdate({
-      layout_schema: {
-        ...requirement.layout_schema,
-        regions
-      }
-    })
+  return (
+    <div className="space-y-2">
+      <FieldLabel>页面规则</FieldLabel>
+      {items.map((item, index) => (
+        <div key={item.id} className="rounded-lg border border-border-200 bg-bg-300 p-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <TextInput value={item.name} onChange={(value) => updateItem(index, 'name', value)} placeholder="规则名称" />
+            <TextInput value={item.scope} onChange={(value) => updateItem(index, 'scope', value)} placeholder="作用范围" />
+            <TextInput value={item.when} onChange={(value) => updateItem(index, 'when', value)} placeholder="触发时机" />
+            <TextInput value={item.then} onChange={(value) => updateItem(index, 'then', value)} placeholder="执行动作" />
+            <TextInput
+              value={item.priority}
+              onChange={(value) => updateItem(index, 'priority', value)}
+              placeholder="优先级"
+            />
+          </div>
+          <div className="mt-2">
+            <TextArea value={item.description} onChange={(value) => updateItem(index, 'description', value)} placeholder="规则说明" />
+          </div>
+          <button
+            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            className="mt-2 text-xs text-red-400 transition-colors hover:text-red-300"
+          >
+            删除规则
+          </button>
+        </div>
+      ))}
+      <button
+        onClick={() =>
+          onChange([
+            ...items,
+            {
+              id: createRequirementId('rule'),
+              name: '',
+              scope: 'page',
+              when: '',
+              then: '',
+              description: '',
+              priority: 'medium',
+            },
+          ])
+        }
+        className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加规则
+      </button>
+    </div>
+  )
+}
+
+function VisualEditorContent({ requirement, onChange }: VisualEditorProps) {
+  const [activeTab, setActiveTab] = useState<(typeof NAV_ITEMS)[number]['key']>('project')
+
+  const updateDocument = (updater: Parameters<typeof updateRequirementDocument>[1]) => {
+    onChange(updateRequirementDocument(requirement, updater))
   }
 
-  const addElement = () => {
-    onAddElement({
-      element_id: 'el_' + Date.now(),
-      element_type: 'Text',
-      parent_id: 'root',
-      display_props: {},
-      element_name: '',
-      behavior_rules: '',
-      data_mapping: '',
-      api_reference: null,
-      display_condition: ''
-    })
+  const renderProject = () => (
+    <div className="space-y-4">
+      <SectionShell title="文档与项目">
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <FieldLabel>文档标题</FieldLabel>
+            <TextInput value={requirement.meta.title} onChange={(value) => updateDocument((draft) => { draft.meta.title = value })} />
+          </div>
+          <div>
+            <FieldLabel>文档状态</FieldLabel>
+            <TextInput value={requirement.meta.status} onChange={(value) => updateDocument((draft) => { draft.meta.status = value })} />
+          </div>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <FieldLabel>项目名称</FieldLabel>
+            <TextInput value={requirement.project.name} onChange={(value) => updateDocument((draft) => { draft.project.name = value })} />
+          </div>
+          <div>
+            <FieldLabel>项目概述</FieldLabel>
+            <TextInput value={requirement.project.summary} onChange={(value) => updateDocument((draft) => { draft.project.summary = value })} />
+          </div>
+        </div>
+
+        <MultiSelectPills
+          title="承载平台"
+          options={PLATFORM_OPTIONS}
+          selected={requirement.project.platforms || []}
+          onChange={(items) =>
+            updateDocument((draft) => {
+              draft.project.platforms = items
+            })
+          }
+        />
+
+        <TargetUsersEditor
+          items={requirement.project.targetUsers || []}
+          onChange={(items) => updateDocument((draft) => { draft.project.targetUsers = items })}
+        />
+
+        <StringListEditor
+          title="成功指标"
+          items={requirement.project.successMetrics || []}
+          placeholder="例如：提升创建成功率"
+          onChange={(items) => updateDocument((draft) => { draft.project.successMetrics = items })}
+        />
+      </SectionShell>
+    </div>
+  )
+
+  const renderGlobal = () => (
+    <div className="space-y-4">
+      <SectionShell title="全局背景与说明">
+        <div>
+          <FieldLabel>业务背景</FieldLabel>
+          <TextArea value={requirement.globalContext.background} onChange={(value) => updateDocument((draft) => { draft.globalContext.background = value })} rows={4} />
+        </div>
+        <div>
+          <FieldLabel>整体说明</FieldLabel>
+          <TextArea value={requirement.globalContext.description} onChange={(value) => updateDocument((draft) => { draft.globalContext.description = value })} rows={4} />
+        </div>
+      </SectionShell>
+
+      <SectionShell title="全局约束">
+        <TerminologyEditor
+          items={requirement.globalContext.terminology || []}
+          onChange={(items) => updateDocument((draft) => { draft.globalContext.terminology = items })}
+        />
+
+        <StringListEditor
+          title="前提假设"
+          items={requirement.globalContext.assumptions || []}
+          placeholder="例如：用户已登录"
+          onChange={(items) => updateDocument((draft) => { draft.globalContext.assumptions = items })}
+        />
+
+        <StringListEditor
+          title="全局限制"
+          items={requirement.globalContext.globalConstraints || []}
+          placeholder="例如：手机号必须校验格式"
+          onChange={(items) => updateDocument((draft) => { draft.globalContext.globalConstraints = items })}
+        />
+
+        <StringListEditor
+          title="不在本次范围内"
+          items={requirement.globalContext.outOfScope || []}
+          placeholder="例如：审批流"
+          onChange={(items) => updateDocument((draft) => { draft.globalContext.outOfScope = items })}
+        />
+      </SectionShell>
+    </div>
+  )
+
+  const renderSharedFields = () => (
+    <div className="space-y-4">
+      {requirement.sharedAssets.fieldDefinitions.map((field, fieldIndex) => (
+        <SectionShell key={field.id} title={field.name || `共享字段 ${fieldIndex + 1}`} defaultOpen={fieldIndex === 0}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <FieldLabel>字段名称</FieldLabel>
+              <TextInput
+                value={field.name}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.sharedAssets.fieldDefinitions[fieldIndex].name = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>数据类型</FieldLabel>
+              <TextInput
+                value={field.dataType}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.sharedAssets.fieldDefinitions[fieldIndex].dataType = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>语义角色</FieldLabel>
+              <div className="rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100">
+                {SEMANTIC_ROLE_LABELS[field.semanticRole || 'genericInput']}
+              </div>
+            </div>
+            <div>
+              <FieldLabel>格式</FieldLabel>
+              <TextInput
+                value={field.format}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.sharedAssets.fieldDefinitions[fieldIndex].format = value
+                  })
+                }
+                placeholder="例如：mobile-cn"
+              />
+            </div>
+            <div>
+              <FieldLabel>推断组件</FieldLabel>
+              <div className="rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100">
+                {COMPONENT_LABELS[field.component]}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel>字段说明</FieldLabel>
+            <TextArea
+              value={field.description}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  draft.sharedAssets.fieldDefinitions[fieldIndex].description = value
+                })
+              }
+            />
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <div>
+              <FieldLabel>占位提示</FieldLabel>
+              <TextInput
+                value={field.placeholder}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.sharedAssets.fieldDefinitions[fieldIndex].placeholder = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>示例值</FieldLabel>
+              <TextInput
+                value={field.example}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.sharedAssets.fieldDefinitions[fieldIndex].example = value
+                  })
+                }
+              />
+            </div>
+            <ToggleInput
+              checked={field.required}
+              onChange={(checked) =>
+                updateDocument((draft) => {
+                  draft.sharedAssets.fieldDefinitions[fieldIndex].required = checked
+                })
+              }
+              label="是否必填"
+            />
+          </div>
+
+          <ValidationRulesEditor
+            items={field.validation || []}
+            onChange={(items) =>
+              updateDocument((draft) => {
+                draft.sharedAssets.fieldDefinitions[fieldIndex].validation = items
+              })
+            }
+          />
+
+          {(field.component === 'select' || field.component === 'radio' || field.component === 'checkbox') && (
+            <OptionItemsEditor
+              items={field.options || []}
+              onChange={(items) =>
+                updateDocument((draft) => {
+                  draft.sharedAssets.fieldDefinitions[fieldIndex].options = items
+                })
+              }
+            />
+          )}
+
+          <button
+            onClick={() =>
+              updateDocument((draft) => {
+                draft.sharedAssets.fieldDefinitions.splice(fieldIndex, 1)
+              })
+            }
+            className="text-sm text-red-400 transition-colors hover:text-red-300"
+          >
+            删除共享字段
+          </button>
+        </SectionShell>
+      ))}
+
+      <button
+        onClick={() =>
+          updateDocument((draft) => {
+            draft.sharedAssets.fieldDefinitions.push({
+              id: createRequirementId('fld'),
+              name: '',
+              dataType: 'string',
+              semanticRole: 'genericInput',
+              component: resolveComponentFromSemanticRole('genericInput'),
+              description: '',
+              required: false,
+              placeholder: '',
+              defaultValue: null,
+              format: '',
+              example: '',
+              validation: [],
+              options: [],
+            })
+          })
+        }
+        className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border-200 px-4 py-2 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加共享字段
+      </button>
+    </div>
+  )
+
+  const renderFieldInstance = (
+    field: RequirementPageFieldInstance,
+    pageIndex: number,
+    sectionIndex: number,
+    fieldIndex: number,
+  ) => {
+    const fieldOptions = requirement.sharedAssets.fieldDefinitions.map((item) => ({ label: item.name || item.id, value: item.id }))
+
+    return (
+      <SectionShell key={field.id} title={field.label || `字段 ${fieldIndex + 1}`} defaultOpen={fieldIndex === 0}>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <FieldLabel>关联共享字段</FieldLabel>
+            <select
+              value={field.fieldRef || ''}
+              onChange={(event) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].fieldRef = event.target.value || undefined
+                })
+              }
+              className="w-full rounded-lg border border-border-200 bg-bg-300 px-3 py-2 text-sm text-text-100 focus:border-accent-main-100 focus:outline-none"
+            >
+              <option value="">不关联</option>
+              {fieldOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <FieldLabel>字段标签</FieldLabel>
+            <TextInput
+              value={field.label}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].label = value
+                })
+              }
+            />
+          </div>
+        </div>
+
+        <div>
+          <FieldLabel>字段说明</FieldLabel>
+          <TextArea
+            value={field.description}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].description = value
+              })
+            }
+          />
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <div>
+            <FieldLabel>帮助提示</FieldLabel>
+            <TextInput
+              value={field.helpText}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].helpText = value
+                })
+              }
+            />
+          </div>
+          <div>
+            <FieldLabel>示例值</FieldLabel>
+            <TextInput
+              value={field.example}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].example = value
+                })
+              }
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-4">
+          <ToggleInput
+            checked={field.required}
+            onChange={(checked) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].required = checked
+              })
+            }
+            label="必填"
+          />
+          <ToggleInput
+            checked={field.visible}
+            onChange={(checked) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].visible = checked
+              })
+            }
+            label="可见"
+          />
+          <ToggleInput
+            checked={field.editable}
+            onChange={(checked) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].editable = checked
+              })
+            }
+            label="可编辑"
+          />
+          <div>
+            <FieldLabel>占列数</FieldLabel>
+            <TextInput
+              value={String(field.colSpan || 1)}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  const nextValue = Number(value)
+                  draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].colSpan = Number.isFinite(nextValue) && nextValue > 0 ? nextValue : 1
+                })
+              }
+              type="number"
+            />
+          </div>
+        </div>
+
+        <StringListEditor
+          title="字段限制"
+          items={field.constraints || []}
+          placeholder="例如：不能为空"
+          onChange={(items) =>
+            updateDocument((draft) => {
+              draft.pages[pageIndex].sections[sectionIndex].fields[fieldIndex].constraints = items
+            })
+          }
+        />
+
+        <button
+          onClick={() =>
+            updateDocument((draft) => {
+              draft.pages[pageIndex].sections[sectionIndex].fields.splice(fieldIndex, 1)
+            })
+          }
+          className="text-sm text-red-400 transition-colors hover:text-red-300"
+        >
+          删除字段
+        </button>
+      </SectionShell>
+    )
   }
 
-  const handleUpdateElement = (index: number, key: string, value: any) => {
-    const element = requirement.elements[index]
-    onUpdateElement(element.element_id, { [key]: value })
-  }
+  const renderSection = (section: RequirementPageSection, pageIndex: number, sectionIndex: number) => (
+    <SectionShell key={section.id} title={section.name || `区块 ${sectionIndex + 1}`} defaultOpen={sectionIndex === 0}>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div>
+          <FieldLabel>区块名称</FieldLabel>
+          <TextInput
+            value={section.name}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].name = value
+              })
+            }
+          />
+        </div>
+        <div>
+          <FieldLabel>区块类型</FieldLabel>
+          <SelectInput
+            value={section.type}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].type = value
+              })
+            }
+            options={SECTION_TYPES}
+          />
+        </div>
+      </div>
 
-  const handleRemoveElement = (index: number) => {
-    const element = requirement.elements[index]
-    onRemoveElement(element.element_id)
-  }
+      <div>
+        <FieldLabel>区块说明</FieldLabel>
+        <TextArea
+          value={section.description}
+          onChange={(value) =>
+            updateDocument((draft) => {
+              draft.pages[pageIndex].sections[sectionIndex].description = value
+            })
+          }
+        />
+      </div>
 
-  const sections = [
-    { key: 'page_info', config: FIELD_CONFIG.page_info },
-    { key: 'function_description', config: FIELD_CONFIG.function_description },
-    { key: 'global_logic', config: FIELD_CONFIG.global_logic },
-    { key: 'layout_schema', config: FIELD_CONFIG.layout_schema },
-    { key: 'elements', config: FIELD_CONFIG.elements },
-  ]
+      <div className="grid gap-4 md:grid-cols-4">
+        <div>
+          <FieldLabel>容器</FieldLabel>
+          <TextInput
+            value={section.layout.container}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].layout.container = value
+              })
+            }
+          />
+        </div>
+        <div>
+          <FieldLabel>列数</FieldLabel>
+          <TextInput
+            value={String(section.layout.columns)}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].layout.columns = Math.max(Number(value) || 1, 1)
+              })
+            }
+            type="number"
+          />
+        </div>
+        <div>
+          <FieldLabel>列间距</FieldLabel>
+          <TextInput
+            value={section.layout.colGap === undefined ? '' : String(section.layout.colGap)}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].layout.colGap = value ? Number(value) : undefined
+              })
+            }
+            type="number"
+          />
+        </div>
+        <div>
+          <FieldLabel>行间距</FieldLabel>
+          <TextInput
+            value={section.layout.rowGap === undefined ? '' : String(section.layout.rowGap)}
+            onChange={(value) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].layout.rowGap = value ? Number(value) : undefined
+              })
+            }
+            type="number"
+          />
+        </div>
+      </div>
+
+      <StringListEditor
+        title="区块限制"
+        items={section.constraints || []}
+        placeholder="例如：提交前区块内容必须完整"
+        onChange={(items) =>
+          updateDocument((draft) => {
+            draft.pages[pageIndex].sections[sectionIndex].constraints = items
+          })
+        }
+      />
+
+      <SectionShell title="区块字段" defaultOpen>
+        <div className="space-y-3">
+          {section.fields.map((field, fieldIndex) => renderFieldInstance(field, pageIndex, sectionIndex, fieldIndex))}
+          <button
+            onClick={() =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].sections[sectionIndex].fields.push({
+                  id: createRequirementId('field'),
+                  fieldRef: draft.sharedAssets.fieldDefinitions[0]?.id,
+                  label: '',
+                  description: '',
+                  required: false,
+                  visible: true,
+                  editable: true,
+                  colSpan: 1,
+                  defaultValue: null,
+                  helpText: '',
+                  constraints: [],
+                  example: '',
+                })
+              })
+            }
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+          >
+            <Plus className="h-4 w-4" />
+            添加字段
+          </button>
+        </div>
+      </SectionShell>
+
+      <button
+        onClick={() =>
+          updateDocument((draft) => {
+            draft.pages[pageIndex].sections.splice(sectionIndex, 1)
+            draft.pages[pageIndex].layout.sectionOrder = draft.pages[pageIndex].sections.map((item) => item.id)
+          })
+        }
+        className="text-sm text-red-400 transition-colors hover:text-red-300"
+      >
+        删除区块
+      </button>
+    </SectionShell>
+  )
+
+  const renderPages = () => (
+    <div className="space-y-4">
+      {requirement.pages.map((page, pageIndex) => (
+        <SectionShell key={page.id} title={page.name || `页面 ${pageIndex + 1}`} defaultOpen={pageIndex === 0}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <FieldLabel>页面名称</FieldLabel>
+              <TextInput
+                value={page.name}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.pages[pageIndex].name = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>页面类型</FieldLabel>
+              <SelectInput
+                value={page.type}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.pages[pageIndex].type = value
+                  })
+                }
+                options={PAGE_TYPES}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <FieldLabel>页面路由</FieldLabel>
+              <TextInput
+                value={page.route}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.pages[pageIndex].route = value
+                  })
+                }
+                placeholder="/crm/leads/create"
+              />
+            </div>
+            <div>
+              <FieldLabel>布局模板</FieldLabel>
+              <TextInput
+                value={page.layout.template}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    draft.pages[pageIndex].layout.template = value
+                  })
+                }
+                placeholder="twoColumn"
+              />
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel>页面说明</FieldLabel>
+            <TextArea
+              value={page.description}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].description = value
+                })
+              }
+            />
+          </div>
+
+          <StringListEditor
+            title="参与角色"
+            items={page.actors || []}
+            placeholder="例如：sales"
+            onChange={(items) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].actors = items
+              })
+            }
+          />
+
+          <StringListEditor
+            title="进入条件"
+            items={page.entryConditions || []}
+            placeholder="例如：用户已登录"
+            onChange={(items) =>
+              updateDocument((draft) => {
+                draft.pages[pageIndex].entryConditions = items
+              })
+            }
+          />
+
+          <SectionShell title="页面区块" defaultOpen>
+            <div className="space-y-3">
+              {page.sections.map((section, sectionIndex) => renderSection(section, pageIndex, sectionIndex))}
+              <button
+                onClick={() =>
+                  updateDocument((draft) => {
+                    const sectionId = createRequirementId('section')
+                    draft.pages[pageIndex].sections.push({
+                      id: sectionId,
+                      name: '',
+                      type: 'formSection',
+                      description: '',
+                      layout: {
+                        container: 'card',
+                        columns: 1,
+                        colGap: 16,
+                        rowGap: 16,
+                      },
+                      fields: [],
+                      constraints: [],
+                    })
+                    draft.pages[pageIndex].layout.sectionOrder = draft.pages[pageIndex].sections.map((item) => item.id)
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+              >
+                <Plus className="h-4 w-4" />
+                添加区块
+              </button>
+            </div>
+          </SectionShell>
+
+          <SectionShell title="页面高级信息" defaultOpen={false}>
+            <SimpleActionsEditor
+              title="页面动作"
+              items={page.actions || []}
+              onChange={(items) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].actions = items
+                })
+              }
+            />
+            <SimpleStatesEditor
+              items={page.states || []}
+              onChange={(items) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].states = items
+                })
+              }
+            />
+            <SimpleRulesEditor
+              items={page.rules || []}
+              onChange={(items) =>
+                updateDocument((draft) => {
+                  draft.pages[pageIndex].rules = items
+                })
+              }
+            />
+          </SectionShell>
+
+          <button
+            onClick={() =>
+              updateDocument((draft) => {
+                draft.pages.splice(pageIndex, 1)
+              })
+            }
+            className="text-sm text-red-400 transition-colors hover:text-red-300"
+          >
+            删除页面
+          </button>
+        </SectionShell>
+      ))}
+
+      <button
+        onClick={() =>
+          updateDocument((draft) => {
+            const pageId = createRequirementId('page')
+            draft.pages.push({
+              id: pageId,
+              name: '',
+              type: 'form',
+              route: '',
+              description: '',
+              actors: [],
+              entryConditions: [],
+              layout: {
+                template: 'singleColumn',
+                pageWidth: 'desktop',
+                sectionOrder: [],
+                responsive: {
+                  desktopColumns: 1,
+                  mobileColumns: 1,
+                },
+              },
+              sections: [],
+              actions: [],
+              states: [],
+              rules: [],
+            })
+          })
+        }
+        className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border-200 px-4 py-2 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加页面
+      </button>
+    </div>
+  )
+
+  const renderFlows = () => (
+    <div className="space-y-4">
+      {(requirement.flows || []).map((flow, flowIndex) => (
+        <SectionShell key={flow.id} title={flow.name || `流程 ${flowIndex + 1}`} defaultOpen={flowIndex === 0}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <FieldLabel>流程名称</FieldLabel>
+              <TextInput
+                value={flow.name}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    ;(draft.flows || [])[flowIndex].name = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>触发条件</FieldLabel>
+              <TextInput
+                value={flow.trigger}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    ;(draft.flows || [])[flowIndex].trigger = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>起始页面 ID</FieldLabel>
+              <TextInput
+                value={flow.fromPageId}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    ;(draft.flows || [])[flowIndex].fromPageId = value
+                  })
+                }
+              />
+            </div>
+            <div>
+              <FieldLabel>目标页面 ID</FieldLabel>
+              <TextInput
+                value={flow.toPageId}
+                onChange={(value) =>
+                  updateDocument((draft) => {
+                    ;(draft.flows || [])[flowIndex].toPageId = value
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div>
+            <FieldLabel>流程说明</FieldLabel>
+            <TextArea
+              value={flow.description}
+              onChange={(value) =>
+                updateDocument((draft) => {
+                  ;(draft.flows || [])[flowIndex].description = value
+                })
+              }
+            />
+          </div>
+          <button
+            onClick={() =>
+              updateDocument((draft) => {
+                draft.flows = (draft.flows || []).filter((_, index) => index !== flowIndex)
+              })
+            }
+            className="text-sm text-red-400 transition-colors hover:text-red-300"
+          >
+            删除流程
+          </button>
+        </SectionShell>
+      ))}
+
+      <button
+        onClick={() =>
+          updateDocument((draft) => {
+            const firstPageId = draft.pages[0]?.id || ''
+            draft.flows = [
+              ...(draft.flows || []),
+              {
+                id: createRequirementId('flow'),
+                name: '',
+                fromPageId: firstPageId,
+                trigger: '',
+                toPageId: firstPageId,
+                description: '',
+              },
+            ]
+          })
+        }
+        className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border-200 px-4 py-2 text-sm text-accent-main-100 transition-colors hover:bg-accent-main-100/10"
+      >
+        <Plus className="h-4 w-4" />
+        添加流程
+      </button>
+    </div>
+  )
 
   return (
     <div className="flex h-full">
-      <div className="w-48 border-r border-border-200 bg-bg-200/50 overflow-y-auto">
+      <div className="w-48 overflow-y-auto border-r border-border-200 bg-bg-200/50">
         <div className="p-3">
-          <h3 className="text-xs font-semibold text-text-300 uppercase tracking-wider mb-2">编辑区域</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-300">编辑区域</h3>
           <nav className="space-y-1">
-            {sections.map(({ key, config }) => (
+            {NAV_ITEMS.map((item) => (
               <button
-                key={key}
-                onClick={() => setActiveSection(key)}
-                className={'w-full flex items-center gap-2 px-3 py-2 text-sm rounded transition-colors ' + (
-                  activeSection === key
-                    ? 'bg-accent-main-100/10 text-accent-main-100 font-medium'
+                key={item.key}
+                onClick={() => setActiveTab(item.key)}
+                className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
+                  activeTab === item.key
+                    ? 'bg-accent-main-100/10 font-medium text-accent-main-100'
                     : 'text-text-200 hover:bg-bg-300 hover:text-text-100'
-                )}
+                }`}
               >
-                <span>{config.icon}</span>
-                <span className="truncate">{config.label}</span>
-                {key === 'elements' && requirement.elements.length > 0 && (
-                  <span className="ml-auto text-xs px-1.5 py-0.5 bg-bg-300 rounded">
-                    {requirement.elements.length}
-                  </span>
-                )}
+                {item.label}
               </button>
             ))}
           </nav>
@@ -707,124 +1510,16 @@ export const VisualEditor = memo(function VisualEditor({
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 max-w-3xl">
-          {activeSection === 'page_info' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-2xl">{FIELD_CONFIG.page_info.icon}</span>
-                <h2 className="text-lg font-semibold text-text-100">{FIELD_CONFIG.page_info.label}</h2>
-              </div>
-              {FIELD_CONFIG.page_info.fields.filter(f => !f.hidden).map((field) => (
-                <div key={field.key}>
-                  <label className="flex items-center gap-1.5 text-sm font-medium text-text-200 mb-2">
-                    {field.label}
-                    {field.help && (
-                      <span className="group relative">
-                        <HelpCircle className="w-4 h-4 text-text-400" />
-                        <span className="hidden group-hover:block absolute left-0 top-full mt-1 w-64 p-2 bg-bg-100 border border-border-200 rounded shadow-lg text-text-200 text-xs z-10">
-                          {field.help}
-                        </span>
-                      </span>
-                    )}
-                  </label>
-                  <FieldInput
-                    field={field}
-                    value={requirement.page_info[field.key as keyof typeof requirement.page_info]}
-                    onChange={(value) => updatePageInfo(field.key, value)}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {activeSection === 'function_description' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-2xl">{FIELD_CONFIG.function_description.icon}</span>
-                <h2 className="text-lg font-semibold text-text-100">{FIELD_CONFIG.function_description.label}</h2>
-              </div>
-              <p className="text-sm text-text-300 mb-4">{FIELD_CONFIG.function_description.help}</p>
-              <ArrayEditor
-                items={requirement.function_description}
-                onChange={updateFunctionDescription}
-                placeholder="输入功能描述，如：展示商品列表"
-              />
-            </div>
-          )}
-
-          {activeSection === 'global_logic' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-2xl">{FIELD_CONFIG.global_logic.icon}</span>
-                <h2 className="text-lg font-semibold text-text-100">{FIELD_CONFIG.global_logic.label}</h2>
-              </div>
-              <p className="text-sm text-text-300 mb-4">{FIELD_CONFIG.global_logic.help}</p>
-              <ObjectArrayEditor
-                items={requirement.global_logic}
-                fields={FIELD_CONFIG.global_logic.fields}
-                onChange={updateGlobalLogic}
-                onAdd={addGlobalLogic}
-                onRemove={removeGlobalLogic}
-                emptyLabel="全局规则"
-              />
-            </div>
-          )}
-
-          {activeSection === 'layout_schema' && (
-            <div className="space-y-6">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-2xl">{FIELD_CONFIG.layout_schema.icon}</span>
-                <h2 className="text-lg font-semibold text-text-100">{FIELD_CONFIG.layout_schema.label}</h2>
-              </div>
-              <div>
-                <label className="flex items-center gap-1.5 text-sm font-medium text-text-200 mb-2">
-                  布局方式
-                </label>
-                <FieldInput
-                  field={FIELD_CONFIG.layout_schema.fields[0]}
-                  value={requirement.layout_schema.layout_type}
-                  onChange={(value) => updateLayoutSchema('layout_type', value)}
-                />
-              </div>
-              <div>
-                <label className="flex items-center gap-1.5 text-sm font-medium text-text-200 mb-2">
-                  区域划分
-                  <span className="group relative">
-                    <HelpCircle className="w-4 h-4 text-text-400" />
-                    <span className="hidden group-hover:block absolute left-0 top-full mt-1 w-64 p-2 bg-bg-100 border border-border-200 rounded shadow-lg text-text-200 text-xs z-10">
-                      定义页面从上到下分为哪些区域，每个区域包含哪些元素
-                    </span>
-                  </span>
-                </label>
-                <LayoutRegionsEditor
-                  regions={requirement.layout_schema.regions || {}}
-                  onChange={updateRegions}
-                />
-              </div>
-            </div>
-          )}
-
-          {activeSection === 'elements' && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-2xl">{FIELD_CONFIG.elements.icon}</span>
-                <h2 className="text-lg font-semibold text-text-100">{FIELD_CONFIG.elements.label}</h2>
-                <span className="text-sm text-text-300">({requirement.elements.length} 个元素)</span>
-              </div>
-              <p className="text-sm text-text-300 mb-4">{FIELD_CONFIG.elements.help}</p>
-              <ObjectArrayEditor
-                items={requirement.elements}
-                fields={FIELD_CONFIG.elements.fields}
-                onChange={handleUpdateElement}
-                onAdd={addElement}
-                onRemove={handleRemoveElement}
-                emptyLabel="页面元素"
-                elements={requirement.elements}
-              />
-            </div>
-          )}
+        <div className="mx-auto max-w-4xl p-6">
+          {activeTab === 'project' && renderProject()}
+          {activeTab === 'global' && renderGlobal()}
+          {activeTab === 'fields' && renderSharedFields()}
+          {activeTab === 'pages' && renderPages()}
+          {activeTab === 'flows' && renderFlows()}
         </div>
       </div>
     </div>
   )
-})
+}
+
+export const VisualEditor = memo(VisualEditorContent)
